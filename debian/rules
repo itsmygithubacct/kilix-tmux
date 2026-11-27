@@ -1,0 +1,23 @@
+#!/usr/bin/make -f
+# Copy the standard-library package into dist-packages. No setuptools and no
+# network. bin/kilix-tmux stays the checkout runner; the packaged command does
+# not put a source tree on PYTHONPATH.
+
+D := debian/python3-kilix-tmux
+P := $(D)/usr/lib/python3/dist-packages
+
+%:
+	dh $@
+
+override_dh_auto_build:
+
+override_dh_auto_test:
+
+override_dh_auto_install:
+	install -d $(P) $(D)/usr/bin
+	cp -a kilix_tmux $(P)/kilix_tmux
+	find $(P) -depth -name __pycache__ -type d -exec rm -rf {} +
+	find $(P) -type f -name '*.pyc' -delete
+	install -m 0755 debian/kilix-tmux $(D)/usr/bin/kilix-tmux
+
+override_dh_auto_clean:

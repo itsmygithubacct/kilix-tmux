@@ -14,7 +14,7 @@ Unknown fields and wrong types are usage errors. Operations:
 | Operation | Fields | Result |
 | --- | --- | --- |
 | list | none | `sessions`, each with stable `id`, `name`, `windows`, `attached`, and `panes` |
-| new | `name`, optional absolute existing `cwd` | `session` with stable ID, name and panes |
+| new | `name`, optional absolute existing `cwd` (a socket path is rejected by name) | `session` with stable ID, name and panes |
 | read | `target`; optional integer `lines` (1–2000, default 80) or `since` cursor; optional `max_bytes` | `target` stable pane ID, `text`, `kind`, `cursor`, `truncated`, `omitted_bytes`; `lines` and `alternate_screen` for a lines read; `reason` for a screen read |
 | send | `target`, `text` | `target`, `sent`, `submitted: false` |
 | type | `target`, `text`; optional `wait` seconds (above 0, at most 600) with optional `max_bytes` | `target`, `sent`, `submitted: true`, `completion: "unknown"`; with `wait`: `completion` `"done"` (plus `exit_code`) or `"timeout"`, `output`, `kind`, `cursor`, `truncated`, `omitted_bytes`, `seconds` |

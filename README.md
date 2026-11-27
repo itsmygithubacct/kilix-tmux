@@ -4,12 +4,11 @@ A small standard-library CLI and Python backend for controlling tmux sessions
 through an explicit socket. Derived from tmux-browse's MIT-licensed tmux-cli
 core; see [source provenance](PROVENANCE.md). Requires Python 3.10+ and tmux.
 
-**Status:** this repository is not installed on its own. Kilix ships a
-vendored derivative of this backend (taken from commit `172bdc5`) as
-`config/kilix_tmux`; it answers `kilix tmux --socket PATH VERB ...` and
-Kilix Needle's tmux jobs. That copy predates this repository's `type --wait`,
-`read --since` and `--max-bytes` options. `KILIX_TMUX_CLI` or
-`KILIX_TMUX_MODULE_ROOT` points Kilix at a checkout of this repository instead.
+**Status:** the Debian package `python3-kilix-tmux` installs this module at
+`/usr/lib/python3/dist-packages/kilix_tmux` and the `kilix-tmux` command.
+Kilix depends on that package. A source checkout uses
+`third_party/kilix-tmux`, or `KILIX_TMUX_CLI` / `KILIX_TMUX_MODULE_ROOT`.
+The installed package is preferred over the pin.
 
 ## What it does
 

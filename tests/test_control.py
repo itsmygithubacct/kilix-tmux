@@ -15,6 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ValidationTests(unittest.TestCase):
+    def test_cwd_socket_is_named_instead_of_a_missing_directory(self):
+        socket = "/tmp/kt-not-a-server.sock"
+        missing = "/tmp/kt-does-not-exist"
+        with patch("kilix_tmux.control.subprocess.run") as run:
+            swapped = dispatch({"operation": "new", "socket": socket,
+                                "name": "fixture", "cwd": socket})
+            absent = dispatch({"operation": "new", "socket": socket,
+                               "name": "fixture", "cwd": missing})
+        self.assertEqual(swapped["code"], "EUSAGE")
+        self.assertIn("socket path", swapped["error"])
+        self.assertIn("--socket", swapped["error"])
+        self.assertEqual(absent["code"], "EUSAGE")
+        self.assertNotIn("socket path", absent["error"])
+        self.assertIn("existing absolute directory", absent["error"])
+        run.assert_not_called()
+
     def test_invalid_requests_never_invoke_tmux(self):
         base = {"operation": "send", "socket": "/tmp/unused", "target": "fixture", "text": "hello"}
         requests = [None, [], {}, dict(base, operation=[]),

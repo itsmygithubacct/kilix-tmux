@@ -1,0 +1,6 @@
+#!/usr/bin/python3
+"""Installed entry point. The module comes from dist-packages, not a checkout."""
+
+from kilix_tmux.__main__ import main
+
+raise SystemExit(main())

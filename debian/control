@@ -1,0 +1,21 @@
+Source: kilix-tmux
+Section: python
+Priority: optional
+Maintainer: itsmygithubacct <itsmygithubacct@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Homepage: https://github.com/itsmygithubacct/kilix-tmux
+Vcs-Git: https://github.com/itsmygithubacct/kilix-tmux.git
+Vcs-Browser: https://github.com/itsmygithubacct/kilix-tmux
+Rules-Requires-Root: no
+
+Package: python3-kilix-tmux
+Architecture: all
+Depends: python3, tmux, ${misc:Depends}
+Description: socket-explicit tmux controller for Kilix
+ kilix-tmux lists, creates and drives tmux sessions on an explicit socket.
+ Agents use it for literal input, bounded reads and type --wait.
+ .
+ The Python package kilix_tmux is installed under
+ /usr/lib/python3/dist-packages. The kilix-tmux command is on PATH.
+ A checkout can still run bin/kilix-tmux without this package.

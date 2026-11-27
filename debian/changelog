@@ -1,0 +1,6 @@
+kilix-tmux (0.1.0+packaging1) UNRELEASED; urgency=medium
+
+  * Package the socket-explicit controller as python3-kilix-tmux.
+  * Name a socket passed as --cwd instead of reporting a missing directory.
+
+ -- itsmygithubacct <itsmygithubacct@users.noreply.github.com>  Thu, 26 Nov 2026 23:40:00 +0000
