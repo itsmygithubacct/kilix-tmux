@@ -73,6 +73,26 @@ response = dispatch({
 ```
 
 See [CONTRACT.md](CONTRACT.md) for all fields, target rules and error codes.
+
+## Control mode
+
+`kilix_tmux.control_mode` is a separate client for `tmux -C attach-session`.
+It is not part of the JSON envelope above. It parses notifications and
+`%begin`/`%end`/`%error` replies, decodes `%output` escapes, sends raw
+bytes with `send-keys -H`, sets per-window sizes, and parses and generates
+layout strings with tmux's checksum. The caller supplies an absolute socket
+and a session that already exists. The client does not start or kill the
+tmux server.
+
+```python
+from kilix_tmux.control_mode import ControlClient
+
+with ControlClient("/absolute/path/to/socket", "session", pause_after=3) as client:
+    client.subscribe("%0")
+    client.send_bytes("%0", b"printf ready\\n")
+    events = client.poll(1.0)
+```
+
 Kilix and Needle share this backend; they add structured verbs and deterministic
 request grammar respectively. Backend tests use fresh private tmux servers:
 
