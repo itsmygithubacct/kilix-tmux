@@ -202,6 +202,19 @@ class PrivateSocketTests(unittest.TestCase):
                 break
         return bytes(data)
 
+    def test_poll_zero_reads_bytes_from_another_client(self):
+        with self.attach() as client:
+            self.tmux("send-keys", "-t", "%0", "-H", "70", "69", "6e", "67")
+            deadline = time.monotonic() + 1
+            got = b""
+            while time.monotonic() < deadline and b"ping" not in got:
+                for event in client.poll(0):
+                    if isinstance(event, Output) and event.pane == "%0":
+                        got += event.data
+                if b"ping" not in got:
+                    time.sleep(0.01)
+            self.assertIn(b"ping", got)
+
     def test_bytes_round_trip_through_a_real_pane(self):
         blob = bytes([0, 1, 9, 10, 13, 27, 32, 0x5C, 0x7F, 0x80, 0xFF, 0xC3, 0xA9]) * 20
         with self.attach() as client:
@@ -301,7 +314,9 @@ class PrivateSocketTests(unittest.TestCase):
     def test_pause_after_pauses_a_pane_that_gets_ahead(self):
         with self.attach(pause_after=1) as client:
             client.command("respawn-pane -k -t %0 yes")
-            time.sleep(1.3)
+            # Stay quiet longer than pause-after so the pause is queued
+            # before the client reads, even when the machine is busy.
+            time.sleep(2.2)
             events = []
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline and not any(isinstance(e, PanePaused) for e in events):

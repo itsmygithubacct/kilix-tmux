@@ -461,13 +461,19 @@ class ControlClient:
         self._pending.clear()
         deadline = time.monotonic() + timeout
         while True:
-            if events:
+            # A zero timeout still reads bytes already waiting. Returning
+            # before that left notifications stuck once command() had
+            # taken the reply and nothing was pending yet.
+            if events or timeout == 0:
                 chunk = self._read_some(0)
-            else:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if not chunk:
                     return events
-                chunk = self._read_some(remaining)
+                events.extend(chunk)
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return events
+            chunk = self._read_some(remaining)
             if not chunk:
                 return events
             events.extend(chunk)
