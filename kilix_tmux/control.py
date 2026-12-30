@@ -127,13 +127,18 @@ def _validate(request):
     return req
 
 
+def tmux_program():
+    """tmux, or the compatible program the caller chose for its server."""
+    return os.environ.get("KILIX_TMUX_PROGRAM") or "tmux"
+
+
 def _run(socket, *args, allow_absent=False, input_text=None):
     # Never inherit a client context, and never choose a server from TMUX.
     env = dict(os.environ)
     env.pop("TMUX", None)
     try:
         io = {"stdin": subprocess.DEVNULL} if input_text is None else {"input": input_text}
-        result = subprocess.run(["tmux", "-S", socket, *args],
+        result = subprocess.run([tmux_program(), "-S", socket, *args],
                                 capture_output=True, text=True,
                                 errors="replace", timeout=5,
                                 env=env, **io)

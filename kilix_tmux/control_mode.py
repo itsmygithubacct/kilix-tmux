@@ -394,7 +394,7 @@ class ControlClient:
         self._closed = False
         env = dict(os.environ)
         env.pop("TMUX", None)
-        command = ["tmux", "-S", socket, "-C", "-f", "/dev/null",
+        command = [os.environ.get("KILIX_TMUX_PROGRAM") or "tmux", "-S", socket, "-C", "-f", "/dev/null",
                    "attach-session", "-t", session]
         if pause_after is not None:
             command.extend(["-f", f"pause-after={pause_after}"])

@@ -6,6 +6,8 @@ Python CLI: `python3 -m kilix_tmux --socket /absolute/path --json VERB ...`.
 Discovery: `KILIX_TMUX_CLI` may select the executable; `KILIX_TMUX_MODULE_ROOT`
 may select this import root. Neither selects a socket. There is no socket
 environment or default-server fallback. The socket is mandatory on every call.
+`KILIX_TMUX_PROGRAM` names the program to run instead of `tmux`, for a server of a
+compatible program such as `kmux`.
 
 Requests are objects with `operation`, `socket`, and optional boolean
 `dry_run` (default false). Optional `schema` must be `kilix.tmux.request/v1`.
