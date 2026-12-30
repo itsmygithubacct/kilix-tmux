@@ -292,7 +292,7 @@ class PrivateServerTests(unittest.TestCase):
                          "/bin/bash --noprofile --norc").strip()
         self.call("type", target=pane, text="echo ready", wait=5)
         cursor = self.call("read", target=pane)["cursor"]
-        self.call("type", target=pane, text="for i in {1..20000}; do echo n$i; done")
+        self.call("type", target=pane, text="for i in {1..20000}; do echo n$i; ((i % 1000)) || sleep .05; done")
         rows, reads, deadline = [], 0, time.monotonic() + 30
         while "n20000" not in rows[-3:] and time.monotonic() < deadline:
             data = self.call("read", target=pane, since=cursor)
@@ -318,7 +318,7 @@ class PrivateServerTests(unittest.TestCase):
         def run(socket, *args):
             calls.append(args)
             captures = args.count("capture-pane")
-            return f"{rows['hist']}\t2000\t{rows['cy']}\t0\t30\t3.3a\n" + "\n" * captures
+            return f"{rows['hist']}\t2000\t{rows['cy']}\t0\t30\t3.3a\t\t\t\t\t\n" + "\n" * captures
         with patch("kilix_tmux.control._run", side_effect=run):
             result = _since("/tmp/unused", "%1", "9:5:e3b0c442")
         self.assertEqual((result["kind"], len(calls)), ("since", 2))
@@ -330,6 +330,65 @@ class PrivateServerTests(unittest.TestCase):
             return run(socket, *args)
         with patch("kilix_tmux.control._run", side_effect=scrolling), self.assertRaises(ControlError):
             _since("/tmp/unused", "%1", "9:5:e3b0c442")
+
+    def shell_with_marks(self):
+        """A pane whose bash says when a command starts and ends."""
+        marks = "printf '\\033]133;D;%s\\007\\033]133;A\\007' \"$?\""
+        pane = self.tmux("new-window", "-d", "-t", "=fixture:", "-P", "-F", "#{pane_id}", "-e", r"PS0=\e]133;C\a",
+                         "-e", f"PROMPT_COMMAND={marks}", "/bin/bash --noprofile --norc").strip()
+        deadline = time.monotonic() + 5
+        while "fixture>" not in self.call("read", target=pane)["text"] and time.monotonic() < deadline:
+            time.sleep(.02)
+        known = self.tmux("display-message", "-p", "-t", pane, "#{pane_command_count}").strip() != ""
+        return pane, known
+
+    def test_type_wait_with_a_shell_that_marks_its_commands(self):
+        # With kmux nothing is added to the line. With tmux this is one more pane for the
+        # printed marker, and the answers are the same.
+        pane, known = self.shell_with_marks()
+
+        def typed(text, **more):
+            result = self.call("type", target=pane, text=text, wait=10, **more)
+            return result["completion"], result["exit_code"], result["output"], result["kind"]
+        with patch("kilix_tmux.control._with_sentinel", wraps=__import__("kilix_tmux.control").control._with_sentinel) as marker:
+            self.assertEqual(typed("printf 'a\\nb\\n'; (exit 3)"), ("done", 3, "a\nb\n", "since"))
+            self.assertEqual(typed("true"), ("done", 0, "", "since"))
+            self.assertEqual(typed("printf 'no newline'"), ("done", 0, "no newline\n", "since"))
+            self.assertEqual(typed("seq 1 100")[2], "".join(f"{n}\n" for n in range(1, 101)))
+            self.assertEqual(typed("clear; echo after")[:3], ("done", 0, "after\n"))
+            self.assertEqual(typed("sleep .3; false")[:2], ("done", 1))
+            self.assertEqual(typed("bash --noprofile --norc -c 'exit 7'")[:2], ("done", 7))
+            # Typed into nothing but the validation, never into the pane.
+            sent = [c for c in marker.call_args_list if c.args[1] != "0" * 16]
+            self.assertEqual(bool(sent), not known)
+        text = self.call("read", target=pane, lines=2000)["text"]
+        self.assertNotIn("__KT_", text)
+        # A shell inside that knows nothing of marks still gets the printed marker.
+        self.call("type", target=pane, text="PS0= PROMPT_COMMAND= bash --noprofile --norc")
+        time.sleep(.5)
+        self.assertEqual(typed("echo inner; (exit 4)"), ("done", 4, "inner\n", "since"))
+
+    def test_type_wait_with_marks_times_out_and_goes_on(self):
+        pane, _ = self.shell_with_marks()
+        result = self.call("type", target=pane, text="echo soon; sleep 1; echo late", wait=.5)
+        self.assertEqual((result["completion"], result["output"]), ("timeout", "soon\n"))
+        self.assertNotIn("exit_code", result)
+        deadline = time.monotonic() + 5
+        while "late" not in (data := self.call("read", target=pane, since=result["cursor"]))["text"]:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.05)
+        self.assertEqual(data["kind"], "since")
+
+    def test_type_wait_with_marks_when_another_command_follows(self):
+        pane, known = self.shell_with_marks()
+        if not known:
+            self.skipTest("only kmux counts commands")
+        # Typed ahead while ours runs. Whether it has started when our end is seen depends on timing.
+        ahead = f"tmux -S {self.socket} send-keys -t {pane} 'sleep 2' Enter"
+        result = self.call("type", target=pane, text=f"echo mine; {ahead}", wait=10)
+        self.assertIn(result["completion"], ("done", "unknown"))
+        self.assertEqual("exit_code" in result, result["completion"] == "done")
+        self.assertIn("mine", result["output"])
 
     def test_cleared_screen_makes_cursor_lost_not_wrong(self):
         self.call("type", target="fixture", text="seq 1 8", wait=5)

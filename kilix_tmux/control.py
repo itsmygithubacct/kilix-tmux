@@ -186,18 +186,23 @@ def _limit(text, max_bytes):
     return f"{head}\n[... {omitted} bytes omitted by kilix-tmux ...]\n{tail}", omitted
 
 
-_STATE = "#{history_size}\t#{history_limit}\t#{cursor_y}\t#{alternate_on}\t#{pane_height}\t#{version}"
+# The last five are what a shell with marks (OSC 133) told about its commands. tmux leaves
+# at least the count empty, kmux knows them all.
+_STATE = ("#{history_size}\t#{history_limit}\t#{cursor_y}\t#{alternate_on}\t#{pane_height}\t#{version}\t"
+          "#{pane_command_count}\t#{pane_command_running}\t#{pane_command_end_time}\t#{pane_command_status}\t"
+          "#{pane_command_output_start}")
 _OLD = re.compile(r"(?:[0-2]\.|3\.[0-3](?!\d))")  # their capture-pane takes no format for a line
 
 
 def _state(text):
     try:
-        numbers, version = text.rstrip("\n").rsplit("\t", 1)
-        hist, limit, cursor_y, alternate, height = (int(v) for v in numbers.split("\t"))
+        *numbers, version, count, running, ended, status, output = text.rstrip("\n").split("\t")
+        hist, limit, cursor_y, alternate, height = (int(v) for v in numbers)
     except ValueError:
         raise ControlError("ETMUX", f"invalid pane state: {text.strip()!r}") from None
     return {"hist": hist, "limit": limit, "cy": cursor_y, "alt": bool(alternate), "height": height,
-            "version": version}
+            "version": version, "count": count, "running": running == "1", "ended": bool(ended),
+            "status": status, "output": output}
 
 
 def _look(socket, pane, captures):
@@ -314,12 +319,40 @@ def _wait(socket, pane, start, token, deadline):
         pause = min(pause * 2, .25)
 
 
+def _wait_for_shell(socket, pane, start, count, deadline):
+    # The shell itself says when a command ends, and the server counts. Until then only
+    # the cursor row is read, then exactly what the command wrote.
+    waiting = f"#{{==:#{{pane_command_count}},{count}}}"
+    first = f"#{{?{waiting},#{{cursor_y}},#{{?#{{==:#{{pane_command_output_start}},-}},0,#{{pane_command_output_start}}}}}}"
+    last = f"#{{?{waiting},#{{cursor_y}},#{{pane_command_output_end}}}}"
+    pause = .05
+    while True:
+        state, (above, text) = _look(socket, pane, lambda row, cursor: (
+            _one(cursor(-1)), ("-J", "-S", first, "-E", last)))
+        if state["count"] != count:
+            break
+        if time.monotonic() >= deadline:
+            return "timeout", None, _since(socket, pane, start)
+        time.sleep(pause)
+        pause = min(pause * 2, .25)
+    if int(state["count"]) != int(count) + 1 or state["running"]:
+        # Somebody else typed one more, and only the last command is known.
+        return "unknown", None, _since(socket, pane, start)
+    result = {"kind": "since", "rows": _trim(text) if state["output"] else [], "cursor": _cursor(state, above)}
+    if state["output"] == "-":
+        result.update(kind="screen", reason="cursor_lost")
+    return "done", int(state["status"]), result
+
+
 def _type_and_wait(socket, pane, req, data):
     token = secrets.token_hex(8)
     state, (above,) = _look(socket, pane, lambda row, cursor: (_one(cursor(-1)),))
     start = _cursor(state, above)
+    # At its prompt, and it reports how commands end. In a shell inside this one, or
+    # after ssh, a command is running as far as the marks go.
+    marks = bool(state["count"]) and state["ended"] and not state["running"]
     began = time.monotonic()
-    _send_literal(socket, pane, _with_sentinel(req["text"], token))
+    _send_literal(socket, pane, req["text"] if marks else _with_sentinel(req["text"], token))
     data.update(sent=len(req["text"]), submitted=False)
     try:
         _run(socket, "send-keys", "-t", pane, "Enter")
@@ -327,14 +360,19 @@ def _type_and_wait(socket, pane, req, data):
         exc.details = dict(data, completion="unknown")
         raise
     data["submitted"] = True
-    exit_code, result, index = _wait(socket, pane, start, token, began + req["wait"])
+    if marks:
+        completion, exit_code, result = _wait_for_shell(socket, pane, start, state["count"], began + req["wait"])
+    else:
+        exit_code, result, index = _wait(socket, pane, start, token, began + req["wait"])
+        completion = "timeout" if exit_code is None else "done"
     rows = result["rows"]
+    data.update(completion=completion, kind=result["kind"])
     if exit_code is None:
-        data.update(completion="timeout", kind=result["kind"])
         if result["kind"] == "since":
             rows = rows[1:]  # the echoed command line
     else:
-        data.update(completion="done", exit_code=exit_code, kind=result["kind"])
+        data["exit_code"] = exit_code
+    if exit_code is not None and not marks:
         rows = rows[1 if result["kind"] == "since" else 0:index]
         if rows and not rows[-1].strip():
             rows = rows[:-1]  # the newline printed ahead of the marker

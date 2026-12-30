@@ -67,7 +67,14 @@ halves around a `[... N bytes omitted by kilix-tmux ...]` note; `truncated`
 and `omitted_bytes` report it. Reads have no cap unless `max_bytes` is given;
 `type` with `wait` defaults to 10000.
 
-Completion. `type` with `wait` appends `; printf '\n__KT_%s_%s__\n' TOKEN "$?"`
+Completion. A shell can say itself when a command starts and ends (OSC 133). If the
+server is kmux and such a shell is at its prompt, `type` with `wait` types only the
+given text, waits for the shell, and `output` is exactly what the command wrote. If
+somebody else types another command before the end is seen, `completion` is
+`"unknown"`, without `exit_code`. Two callers must not type into one pane at the same
+moment: their text can mix, and the marks do not say whose command ended.
+
+Everywhere else, `type` with `wait` appends `; printf '\n__KT_%s_%s__\n' TOKEN "$?"`
 to the typed line (a single space instead of `; ` after a trailing `&` or `;`),
 with a fresh random 16-hex TOKEN per call, and polls the pane until
 `__KT_TOKEN_N__` appears or `wait` seconds pass. The shell's echo of the line
