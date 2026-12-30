@@ -197,11 +197,11 @@ class PrivateServerTests(unittest.TestCase):
         receipt = self.directory / "bytes"
         reader = self.directory / "reader.py"
         reader.write_text("import os, tty\nfrom pathlib import Path\ntty.setraw(0)\n"
-                          f"p=Path({str(receipt)!r})\n"
+                          f"p=Path({str(receipt)!r})\np.touch()\n"
                           "while True:\n b=os.read(0,1)\n with p.open('ab') as f: f.write(b)\n")
         pane = self.tmux("new-window", "-d", "-t", "=fixture:", "-P", "-F", "#{pane_id}",
                          f"{shlex.quote(sys.executable)} -u {shlex.quote(str(reader))}").strip()
-        time.sleep(.1)
+        self.await_receipt(receipt, "")  # what arrives before it is ready would be lost
         payload = "literal $HOME `never_run` 'quotes' ✓;"
         result = self.call("send", target=pane, text=payload)
         self.assertFalse(result["submitted"])
@@ -427,11 +427,11 @@ class PrivateServerTests(unittest.TestCase):
         receipt = self.directory / "bytes"
         reader = self.directory / "reader.py"
         reader.write_text("import os, tty\nfrom pathlib import Path\ntty.setraw(0)\n"
-                          f"p=Path({str(receipt)!r})\n"
+                          f"p=Path({str(receipt)!r})\np.touch()\n"
                           "while True:\n b=os.read(0,1)\n with p.open('ab') as f: f.write(b)\n")
         pane = self.tmux("new-window", "-d", "-t", "=fixture:", "-P", "-F", "#{pane_id}",
                          f"{shlex.quote(sys.executable)} -u {shlex.quote(str(reader))}").strip()
-        time.sleep(.1)
+        self.await_receipt(receipt, "")  # what arrives before it is ready would be lost
         for name in ("Enter", "C-c", "Escape"):
             self.call("send", target=pane, text=name)
         self.await_receipt(receipt, "EnterC-cEscape")
