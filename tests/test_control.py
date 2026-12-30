@@ -111,7 +111,7 @@ class ValidationTests(unittest.TestCase):
 @unittest.skipUnless(__import__("shutil").which("tmux"), "tmux unavailable")
 class PrivateServerTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="kt-test-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="kt-test-", ignore_cleanup_errors=True)
         self.directory = Path(self.tmp.name)
         self.socket = str(self.directory / "socket")
         self.env = dict(os.environ, HOME=self.tmp.name, PS1="fixture> ", TERM="xterm-256color")
@@ -282,6 +282,54 @@ class PrivateServerTests(unittest.TestCase):
         capped = self.call("read", target="fixture", lines=2000, max_bytes=256)
         self.assertTrue(capped["truncated"])
         self.assertLessEqual(len(capped["text"].encode()), 256 + 64)  # plus the omission note
+
+    def test_reads_while_a_program_scrolls_have_no_gap_and_no_repeat(self):
+        from kilix_tmux.control import _OLD
+        if _OLD.match(self.tmux("display-message", "-p", "#{version}")):
+            self.skipTest("this tmux takes no format for a line, so such a read can fail with an error")
+        self.tmux("set-option", "-g", "history-limit", "30000")
+        pane = self.tmux("new-window", "-d", "-t", "=fixture:", "-P", "-F", "#{pane_id}",
+                         "/bin/bash --noprofile --norc").strip()
+        self.call("type", target=pane, text="echo ready", wait=5)
+        cursor = self.call("read", target=pane)["cursor"]
+        self.call("type", target=pane, text="for i in {1..20000}; do echo n$i; done")
+        rows, reads, deadline = [], 0, time.monotonic() + 30
+        while "n20000" not in rows[-3:] and time.monotonic() < deadline:
+            data = self.call("read", target=pane, since=cursor)
+            self.assertEqual((data["kind"], data.get("reason")), ("since", None))
+            cursor, new = data["cursor"], data["text"].split("\n")[:-1]
+            # A row that was still being written is the first of the next read.
+            if rows and new and new[0].startswith(rows[-1]):
+                rows.pop()
+            rows, reads = rows + new, reads + 1
+        self.assertEqual([r for r in rows if r.startswith("n")], [f"n{i}" for i in range(1, 20001)])
+        self.assertGreater(reads, 1)
+        # A cursor from a read of the last lines fits those lines too.
+        self.call("type", target=pane, text="for i in {1..3000}; do echo m$i; done")
+        for _ in range(8):
+            first = self.call("read", target=pane, lines=2000)
+            self.assertEqual(self.call("read", target=pane, since=first["cursor"])["kind"], "since")
+
+    def test_old_tmux_gets_plain_row_numbers(self):
+        from kilix_tmux.control import ControlError, _since
+        rows = {"hist": 7, "cy": 3}
+        calls = []
+
+        def run(socket, *args):
+            calls.append(args)
+            captures = args.count("capture-pane")
+            return f"{rows['hist']}\t2000\t{rows['cy']}\t0\t30\t3.3a\n" + "\n" * captures
+        with patch("kilix_tmux.control._run", side_effect=run):
+            result = _since("/tmp/unused", "%1", "9:5:e3b0c442")
+        self.assertEqual((result["kind"], len(calls)), ("since", 2))
+        starts = [calls[1][i + 1] for i, a in enumerate(calls[1]) if a == "-S"]
+        self.assertEqual(starts, ["1", "2", "2"])  # rows 8, above the cursor, and 9
+
+        def scrolling(socket, *args):
+            rows["hist"] += 1
+            return run(socket, *args)
+        with patch("kilix_tmux.control._run", side_effect=scrolling), self.assertRaises(ControlError):
+            _since("/tmp/unused", "%1", "9:5:e3b0c442")
 
     def test_cleared_screen_makes_cursor_lost_not_wrong(self):
         self.call("type", target="fixture", text="seq 1 8", wait=5)

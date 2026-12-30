@@ -186,36 +186,60 @@ def _limit(text, max_bytes):
     return f"{head}\n[... {omitted} bytes omitted by kilix-tmux ...]\n{tail}", omitted
 
 
-def _state(socket, pane):
-    text = _run(socket, "display-message", "-p", "-t", pane,
-                "#{history_size}\t#{history_limit}\t#{cursor_y}\t#{alternate_on}\t#{pane_height}")
+_STATE = "#{history_size}\t#{history_limit}\t#{cursor_y}\t#{alternate_on}\t#{pane_height}\t#{version}"
+_OLD = re.compile(r"(?:[0-2]\.|3\.[0-3](?!\d))")  # their capture-pane takes no format for a line
+
+
+def _state(text):
     try:
-        hist, limit, cursor_y, alternate, height = (int(v) for v in text.strip().split("\t"))
+        numbers, version = text.rstrip("\n").rsplit("\t", 1)
+        hist, limit, cursor_y, alternate, height = (int(v) for v in numbers.split("\t"))
     except ValueError:
         raise ControlError("ETMUX", f"invalid pane state: {text.strip()!r}") from None
-    return {"hist": hist, "limit": limit, "cy": cursor_y, "alt": bool(alternate), "height": height}
+    return {"hist": hist, "limit": limit, "cy": cursor_y, "alt": bool(alternate), "height": height,
+            "version": version}
 
 
-def _row(socket, pane, state, absolute):
-    # One physical row by absolute position (history rows first, then the
-    # visible screen); None when it is no longer, or not yet, in the pane.
-    relative = absolute - state["hist"]
-    if absolute < 0 or relative < -state["hist"] or relative >= state["height"]:
-        return None
-    return _run(socket, "capture-pane", "-p", "-t", pane, "-S", str(relative), "-E", str(relative)).rstrip("\n")
+def _look(socket, pane, captures):
+    """The state of a pane and what each capture-pane prints. captures(row, cursor)
+    returns their arguments: row(n) is the line at an absolute position (history rows
+    first, then the screen), cursor(n) the line n below the cursor. Every capture but
+    the last must be one row. A single client runs all of it, and tmux takes no output
+    of the pane in between, so the state and the texts belong together."""
+    def run(row, cursor):
+        args = ["display-message", "-p", "-t", pane, _STATE]
+        wanted = captures(row, cursor)
+        for capture in wanted:
+            args += [";", "capture-pane", "-p", "-t", pane, *capture]
+        head, *texts = _run(socket, *args).split("\n", len(wanted))
+        return _state(head), texts
+
+    state, texts = run(lambda n: f"#{{e|-|:{n},#{{history_size}}}}", lambda n: f"#{{e|+|:#{{cursor_y}},{n}}}")
+    if not _OLD.match(state["version"]):
+        return state, texts
+    for _ in range(3):  # these need plain numbers, which must still be right when they are used
+        was = state
+        state, texts = run(lambda n: str(n - was["hist"]), lambda n: str(was["cy"] + n))
+        if (state["hist"], state["cy"]) == (was["hist"], was["cy"]):
+            return state, texts
+    raise ControlError("ETMUX", "pane kept scrolling while reading; read again")
 
 
 def _anchor(row):
     return hashlib.sha256((row or "").rstrip().encode()).hexdigest()[:8]
 
 
-def _cursor(socket, pane, state):
+def _one(line):
+    return "-S", line, "-E", line
+
+
+def _cursor(state, above):
     # A cursor names the cursor row by absolute position, the history size
     # then, and a hash of the complete row above it. Clearing, history
     # trimming at history-limit and reflow change one of them, so a stale
     # cursor is detected instead of silently skipping or repeating lines.
     absolute = state["hist"] + state["cy"]
-    return f"{absolute}:{state['hist']}:{_anchor(_row(socket, pane, state, absolute - 1))}"
+    return f"{absolute}:{state['hist']}:{_anchor(above if absolute else None)}"
 
 
 _ECHO = re.compile(r" ?;? printf '\\n__KT_%s_%s__\\n' [0-9a-f]{16} \"\$\?\"")
@@ -250,26 +274,17 @@ def _since(socket, pane, cursor):
     screen with a reason when rows cannot be located reliably."""
     absolute, hist_then, anchor = _CURSOR.fullmatch(cursor).groups()
     absolute, hist_then = int(absolute), int(hist_then)
-    for _ in range(3):
-        state = _state(socket, pane)
-        if state["alt"]:
-            reason = "alternate_screen"
-        elif (state["hist"] < hist_then or absolute > state["hist"] + state["cy"]
-              or _anchor(_row(socket, pane, state, absolute - 1)) != anchor):
-            reason = "cursor_lost"
-        else:
-            reason = None
-        if reason:
-            text = _run(socket, "capture-pane", "-p", "-J", "-t", pane)
-            after = _state(socket, pane)
-            return {"kind": "screen", "reason": reason, "rows": _trim(text),
-                    "cursor": _cursor(socket, pane, after)}
-        text = _run(socket, "capture-pane", "-p", "-J", "-t", pane,
-                    "-S", str(absolute - state["hist"]), "-E", str(state["cy"]))
-        after = _state(socket, pane)
-        if (after["hist"], after["cy"]) == (state["hist"], state["cy"]):
-            return {"kind": "since", "rows": _trim(text), "cursor": _cursor(socket, pane, after)}
-    raise ControlError("ETMUX", "pane kept scrolling while reading; read again")
+    state, (before, above, text) = _look(socket, pane, lambda row, cursor: (
+        _one(row(absolute - 1)), _one(cursor(-1)), ("-J", "-S", row(absolute), "-E", cursor(0))))
+    if state["alt"]:
+        reason = "alternate_screen"
+    elif (state["hist"] < hist_then or absolute > state["hist"] + state["cy"]
+          or _anchor(before if absolute else None) != anchor):
+        reason = "cursor_lost"
+    else:
+        return {"kind": "since", "rows": _trim(text), "cursor": _cursor(state, above)}
+    state, (above, text) = _look(socket, pane, lambda row, cursor: (_one(cursor(-1)), ("-J",)))
+    return {"kind": "screen", "reason": reason, "rows": _trim(text), "cursor": _cursor(state, above)}
 
 
 def _with_sentinel(text, token):
@@ -301,7 +316,8 @@ def _wait(socket, pane, start, token, deadline):
 
 def _type_and_wait(socket, pane, req, data):
     token = secrets.token_hex(8)
-    start = _cursor(socket, pane, _state(socket, pane))
+    state, (above,) = _look(socket, pane, lambda row, cursor: (_one(cursor(-1)),))
+    start = _cursor(state, above)
     began = time.monotonic()
     _send_literal(socket, pane, _with_sentinel(req["text"], token))
     data.update(sent=len(req["text"]), submitted=False)
@@ -326,9 +342,8 @@ def _type_and_wait(socket, pane, req, data):
         data["reason"] = result["reason"]
     rows = _clean(rows)
     output, omitted = _limit("\n".join(rows) + ("\n" if rows else ""), req.get("max_bytes", WAIT_MAX_BYTES))
-    after = _state(socket, pane)
     data.update(output=output, truncated=bool(omitted), omitted_bytes=omitted,
-                seconds=round(time.monotonic() - began, 2), cursor=_cursor(socket, pane, after))
+                seconds=round(time.monotonic() - began, 2), cursor=result["cursor"])
     return data
 
 
@@ -439,13 +454,13 @@ def _execute(req):
             if "reason" in result:
                 data["reason"] = result["reason"]
         else:
-            state = _state(socket, resolved)
-            text = _run(socket, "capture-pane", "-t", resolved, "-p", "-J", "-S", f"-{req['lines']}")
+            state, (above, text) = _look(socket, resolved, lambda row, cursor: (
+                _one(cursor(-1)), ("-J", "-S", f"-{req['lines']}")))
             # tmux-cli bounded capture: remove blank viewport padding and retain
             # the requested final lines, including a trailing newline if nonempty.
             kept = _clean(_trim(text))[-req["lines"]:]
             data.update(lines=req["lines"], kind="lines", alternate_screen=state["alt"],
-                        cursor=_cursor(socket, resolved, state))
+                        cursor=_cursor(state, above))
         text, omitted = _limit("\n".join(kept) + ("\n" if kept else ""), req.get("max_bytes"))
         return dict(data, text=text, truncated=bool(omitted), omitted_bytes=omitted)
     if op == "type" and "wait" in req:

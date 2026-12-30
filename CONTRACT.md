@@ -57,6 +57,11 @@ never silently skips or repeats rows. A cursor is meaningful only for the pane
 that issued it. A lines read keeps its old capture and reports
 `alternate_screen`. Rows are returned without trailing padding.
 
+One tmux client reads the position and the rows together, so output that arrives
+meanwhile is in the next read. The `cursor` of a `type` with `wait` is from the read
+that ended the wait. tmux before 3.4 needs row numbers in advance: while a pane keeps
+scrolling, a read there can fail with `ETMUX` and has to be repeated.
+
 `max_bytes` (256–1048576) caps returned text by keeping the first and last
 halves around a `[... N bytes omitted by kilix-tmux ...]` note; `truncated`
 and `omitted_bytes` report it. Reads have no cap unless `max_bytes` is given;
