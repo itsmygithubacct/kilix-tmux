@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -341,6 +342,20 @@ class PrivateServerTests(unittest.TestCase):
             time.sleep(.02)
         known = self.tmux("display-message", "-p", "-t", pane, "#{pane_command_count}").strip() != ""
         return pane, known
+
+    @unittest.skipUnless(shutil.which("fish"), "fish unavailable")
+    def test_type_wait_with_fish_which_marks_its_commands_itself(self):
+        pane = self.tmux("new-window", "-d", "-t", "=fixture:", "-P", "-F", "#{pane_id}", "fish --no-config").strip()
+        known = self.tmux("display-message", "-p", "-t", pane, "#{pane_command_count}").strip() != ""
+        if not known:
+            self.skipTest("the typed marker is for POSIX shells")
+        deadline = time.monotonic() + 10
+        while self.tmux("display-message", "-p", "-t", pane, "#{?pane_last_prompt_time,1,0}").strip() != "1":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.02)
+        for text, expected in (("sh -c 'printf \"a\\nb\"; exit 3'", (3, "a\nb\n")), ("true", (0, "")), ("seq 1 2", (0, "1\n2\n"))):
+            result = self.call("type", target=pane, text=text, wait=10)
+            self.assertEqual((result["completion"], result["exit_code"], result["output"]), ("done", *expected))
 
     def test_type_wait_with_a_shell_that_marks_its_commands(self):
         # With kmux nothing is added to the line. With tmux this is one more pane for the

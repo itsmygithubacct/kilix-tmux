@@ -189,7 +189,10 @@ def _limit(text, max_bytes):
 # The last five are what a shell with marks (OSC 133) told about its commands. tmux leaves
 # at least the count empty, kmux knows them all.
 _STATE = ("#{history_size}\t#{history_limit}\t#{cursor_y}\t#{alternate_on}\t#{pane_height}\t#{version}\t"
-          "#{pane_command_count}\t#{pane_command_running}\t#{pane_command_end_time}\t#{pane_command_status}\t"
+          "#{pane_command_count}\t#{pane_command_running}\t"
+          # Whether the shell marks its commands. fish says so only at its prompt before the first one.
+          "#{?#{pane_command_end_time},1,#{&&:#{pane_last_prompt_time},#{==:#{pane_current_command},fish}}}\t"
+          "#{pane_command_status}\t"
           "#{pane_command_output_start}")
 _OLD = re.compile(r"(?:[0-2]\.|3\.[0-3](?!\d))")  # their capture-pane takes no format for a line
 
@@ -201,7 +204,7 @@ def _state(text):
     except ValueError:
         raise ControlError("ETMUX", f"invalid pane state: {text.strip()!r}") from None
     return {"hist": hist, "limit": limit, "cy": cursor_y, "alt": bool(alternate), "height": height,
-            "version": version, "count": count, "running": running == "1", "ended": bool(ended),
+            "version": version, "count": count, "running": running == "1", "ended": ended == "1",
             "status": status, "output": output}
 
 
